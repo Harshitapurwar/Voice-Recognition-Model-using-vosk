@@ -1,128 +1,93 @@
-
-
 """
-face/quality.py — Production Face Quality Filter
+face/quality.py — Face Quality Filter (safe + optimized)
 """
 
 import cv2
 import numpy as np
 
-
-# ─────────────────────────────────────────────
-# Quality thresholds
-# ─────────────────────────────────────────────
-
-BLUR_THRESHOLD = 120
-MIN_FACE_SIZE  = 80
-MIN_DET_SCORE  = 0.75
-
+BLUR_THRESHOLD   = 100
+MIN_FACE_SIZE    = 60
+MIN_DET_SCORE    = 0.65
 MIN_ASPECT_RATIO = 0.65
 MAX_ASPECT_RATIO = 1.6
+CROP_MARGIN      = 0.10
 
-CROP_MARGIN = 0.10
-
-
-# ─────────────────────────────────────────────
-# Face crop with margin
-# ─────────────────────────────────────────────
 
 def crop_face(frame, face):
+    try:
+        if frame is None or frame.size == 0:
+            return None
 
-    x1,y1,x2,y2 = map(int,face.bbox)
+        x1, y1, x2, y2 = map(int, face.bbox)
 
-    w = x2-x1
-    h = y2-y1
+        h, w = frame.shape[:2]
+        mx = int((x2 - x1) * CROP_MARGIN)
+        my = int((y2 - y1) * CROP_MARGIN)
 
-    mx = int(w*CROP_MARGIN)
-    my = int(h*CROP_MARGIN)
+        x1 = max(0, x1 - mx)
+        y1 = max(0, y1 - my)
+        x2 = min(w, x2 + mx)
+        y2 = min(h, y2 + my)
 
-    x1 = max(0,x1-mx)
-    y1 = max(0,y1-my)
-    x2 = min(frame.shape[1],x2+mx)
-    y2 = min(frame.shape[0],y2+my)
+        if x2 <= x1 or y2 <= y1:
+            return None
 
-    if x2<=x1 or y2<=y1:
+        crop = frame[y1:y2, x1:x2]
+        if crop is None or crop.size == 0:
+            return None
+
+        return crop
+
+    except Exception as e:
+        print("[crop error]", e)
         return None
 
-    return frame[y1:y2,x1:x2]
 
+def is_blurry(img, threshold=BLUR_THRESHOLD):
+    try:
+        if img is None or img.size == 0:
+            return True
 
-# ─────────────────────────────────────────────
-# Blur detection
-# ─────────────────────────────────────────────
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        variance = cv2.Laplacian(gray, cv2.CV_64F).var()
 
-def is_blurry(img,threshold=BLUR_THRESHOLD):
+        return variance < threshold
 
-    if img is None or img.size==0:
+    except Exception as e:
+        print("[blur check error]", e)
         return True
 
-    gray=cv2.cvtColor(img,cv2.COLOR_BGR2GRAY)
 
-    score=cv2.Laplacian(gray,cv2.CV_64F).var()
+def face_is_usable(frame, face):
+    try:
+        if frame is None or frame.size == 0:
+            return False, "invalid frame"
 
-    return score<threshold
+        x1, y1, x2, y2 = face.bbox
+        w, h = x2 - x1, y2 - y1
 
+        # Size check
+        if w < MIN_FACE_SIZE or h < MIN_FACE_SIZE:
+            return False, "face too small"
 
-# ─────────────────────────────────────────────
-# Size check
-# ─────────────────────────────────────────────
+        # Confidence check
+        if float(face.det_score) < MIN_DET_SCORE:
+            return False, "low confidence"
 
-def is_too_small(face):
+        # Aspect ratio check
+        if h == 0 or not (MIN_ASPECT_RATIO <= w / h <= MAX_ASPECT_RATIO):
+            return False, "bad aspect"
 
-    x1,y1,x2,y2 = face.bbox
+        crop = crop_face(frame, face)
+        if crop is None:
+            return False, "invalid bbox"
 
-    return (x2-x1)<MIN_FACE_SIZE or (y2-y1)<MIN_FACE_SIZE
+        # Blur check
+        if is_blurry(crop):
+            return False, "blurry"
 
+        return True, ""
 
-# ─────────────────────────────────────────────
-# Detection confidence
-# ─────────────────────────────────────────────
-
-def is_low_confidence(face,threshold=MIN_DET_SCORE):
-
-    return float(face.det_score)<threshold
-
-
-# ─────────────────────────────────────────────
-# Aspect ratio check
-# ─────────────────────────────────────────────
-
-def bad_aspect_ratio(face):
-
-    x1,y1,x2,y2 = face.bbox
-
-    w = x2-x1
-    h = y2-y1
-
-    if h==0:
-        return True
-
-    ratio=w/h
-
-    return ratio<MIN_ASPECT_RATIO or ratio>MAX_ASPECT_RATIO
-
-
-# ─────────────────────────────────────────────
-# Main quality gate
-# ─────────────────────────────────────────────
-
-def face_is_usable(frame,face):
-
-    if is_too_small(face):
-        return False,"face too small"
-
-    if is_low_confidence(face):
-        return False,"low confidence"
-
-    if bad_aspect_ratio(face):
-        return False,"bad aspect"
-
-    crop = crop_face(frame,face)
-
-    if crop is None:
-        return False,"invalid bbox"
-
-    if is_blurry(crop):
-        return False,"blurry"
-
-    return True,""
+    except Exception as e:
+        print("[quality error]", e)
+        return False, "error"
