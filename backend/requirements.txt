@@ -1,0 +1,8 @@
+flask
+numpy
+scikit-learn
+resemblyzer
+sounddevice
+scipy
+customtkinter
+faster-whisper
